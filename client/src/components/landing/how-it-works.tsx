@@ -106,7 +106,7 @@ export function HowItWorks() {
                   Paste Your Lecture
                 </h3>
                 <p className="text-[15px] leading-relaxed text-muted-foreground">
-                  Drop in any YouTube lecture URL and Chaptr pulls the full
+                  Drop in any YouTube lecture URL and StructTube pulls the full
                   transcript and timeline automatically.
                 </p>
               </div>

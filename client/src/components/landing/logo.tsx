@@ -45,7 +45,7 @@ export function Logo({ className }: LogoProps) {
         </svg>
       </span>
       <span className="font-display text-[17px] font-semibold tracking-tight text-foreground">
-        Chaptr
+        StructTube
       </span>
     </span>
   );

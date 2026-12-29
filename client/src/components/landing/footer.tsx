@@ -66,13 +66,13 @@ export function Footer() {
 
         <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-border pt-6 sm:flex-row">
           <p className="text-sm text-muted-foreground">
-            © 2026 Chaptr. All rights reserved.
+            © 2026 StructTube. All rights reserved.
           </p>
           <div className="flex items-center gap-2">
             {[
-              { label: "Chaptr website", icon: Globe, href: "#top" },
-              { label: "Contact Chaptr", icon: Mail, href: "mailto:hello@chaptr.study" },
-              { label: "Chaptr on GitHub", icon: Github, href: "#top" },
+              { label: "StructTube website", icon: Globe, href: "#top" },
+              { label: "Contact StructTube", icon: Mail, href: "mailto:hello@structtube.study" },
+              { label: "StructTube on GitHub", icon: Github, href: "#top" },
             ].map((social) => {
               const Icon = social.icon;
               return (

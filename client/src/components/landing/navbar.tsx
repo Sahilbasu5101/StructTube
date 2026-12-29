@@ -79,7 +79,7 @@ export function Navbar({ user, onOpenAuth, onSignOut }: NavbarProps) {
         <a
           href="#top"
           className="rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          aria-label="Chaptr home"
+          aria-label="StructTube home"
         >
           <Logo />
         </a>

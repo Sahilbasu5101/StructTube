@@ -94,7 +94,7 @@ export function DashboardPreview({ featuredLecture }: DashboardPreviewProps) {
           <div className="flex max-w-[75%] items-center gap-1.5 truncate rounded-full border border-border bg-card px-3.5 py-1 text-[11px] font-medium text-muted-foreground">
             <Lock className="h-3 w-3 shrink-0" />
             <span className="truncate">
-              app.chaptr.study/lecture/deep-learning-fundamentals
+              app.structtube.study/lecture/deep-learning-fundamentals
             </span>
           </div>
           <div className="hidden w-12 sm:block" />

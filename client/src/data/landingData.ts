@@ -1,7 +1,7 @@
 import type { LandingChapter, LandingData } from "../types/landing";
 
 export const DEFAULT_LANDING_DATA: LandingData = {
-  brand: "Chaptr",
+  brand: "StructTube",
   marqueeCourses: [
     "MIT 6.S191 · Deep Learning Fundamentals",
     "Stanford CS229 · Machine Learning",

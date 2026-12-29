@@ -58,7 +58,7 @@ export function WorkspaceShowcase() {
               <div className="flex min-w-0 items-center gap-1.5 truncate rounded-full border border-border bg-card px-3.5 py-1 text-[11px] font-medium text-muted-foreground">
                 <Lock className="h-3 w-3 shrink-0" />
                 <span className="truncate">
-                  app.chaptr.study/workspace/backpropagation-step-by-step
+                  app.structtube.study/workspace/backpropagation-step-by-step
                 </span>
               </div>
 

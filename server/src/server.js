@@ -10,7 +10,7 @@ async function startServer() {
   await connectDB();
   const app = createApp();
   app.listen(PORT, () => {
-    console.log(`[server] Chaptr API running on http://localhost:${PORT}`);
+    console.log(`[server] StructTube API running on http://localhost:${PORT}`);
   });
 }
 

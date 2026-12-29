@@ -1,6 +1,6 @@
-# Chaptr (MERN Stack Landing Page)
+# StructTube (MERN Stack Landing Page)
 
-Chaptr turns long YouTube lectures into structured learning: smart chapters, notes, quizzes, flashcards, and progress tracking.
+StructTube turns long YouTube lectures into structured learning: smart chapters, notes, quizzes, flashcards, and progress tracking.
 
 ## Folder Structure
 

@@ -3,7 +3,7 @@ import { getDbStatus } from "../config/db.js";
 export function getHealth(_req, res) {
   res.json({
     status: "ok",
-    service: "chaptr-api",
+    service: "structtube-api",
     database: getDbStatus() ? "connected" : "fallback-memory",
     timestamp: new Date().toISOString(),
   });
@@ -11,7 +11,7 @@ export function getHealth(_req, res) {
 
 export function getLandingContent(_req, res) {
   res.json({
-    brand: "Chaptr",
+    brand: "StructTube",
     marqueeCourses: [
       "MIT 6.S191 · Deep Learning Fundamentals",
       "Stanford CS229 · Machine Learning",

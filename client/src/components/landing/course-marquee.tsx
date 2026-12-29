@@ -7,7 +7,7 @@ export function CourseMarquee({ courses }: CourseMarqueeProps) {
 
   return (
     <div
-      aria-label="Example lectures supported by Chaptr"
+      aria-label="Example lectures supported by StructTube"
       className="relative w-full overflow-hidden border-y border-border bg-lavender-deep/45 py-4"
     >
       <div className="animate-marquee flex items-center gap-10">

@@ -57,7 +57,7 @@ export function Benefits() {
                   Make Every Study Session Count
                 </h2>
                 <p className="max-w-lg text-[15px] leading-relaxed text-muted-foreground sm:text-base">
-                  Chaptr is built around the habits that actually finish
+                  StructTube is built around the habits that actually finish
                   lectures, not just open them.
                 </p>
               </div>

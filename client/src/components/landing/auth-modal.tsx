@@ -99,7 +99,7 @@ export function AuthModal({
                   className="font-display text-2xl font-semibold text-foreground"
                 >
                   {mode === "signup"
-                    ? "Create your Chaptr account"
+                    ? "Create your StructTube account"
                     : "Welcome back"}
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -189,7 +189,7 @@ export function AuthModal({
             </form>
 
             <p className="mt-5 text-center text-sm text-muted-foreground">
-              {mode === "signup" ? "Already have an account?" : "New to Chaptr?"}{" "}
+              {mode === "signup" ? "Already have an account?" : "New to StructTube?"}{" "}
               <button
                 type="button"
                 onClick={() =>
