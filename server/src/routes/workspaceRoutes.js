@@ -7,8 +7,12 @@ import {
   toggleChapterProgress,
   updateWorkspaceProfile,
 } from "../controllers/workspaceController.js";
+import { requireAuth } from "../middleware/requireAuth.js";
 
 const router = Router();
+
+// Every workspace endpoint requires a valid Bearer JWT
+router.use(requireAuth);
 
 router.get("/:userId", getWorkspace);
 router.patch("/:userId/profile", updateWorkspaceProfile);

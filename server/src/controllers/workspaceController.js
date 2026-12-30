@@ -92,12 +92,30 @@ function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function authorizeUserId(req, res) {
+  const paramUserId = String(req.params.userId || "").trim();
+  const authUserId = req.user?.id;
+
+  if (!authUserId) {
+    res.status(401).json({ message: "Authentication required." });
+    return null;
+  }
+
+  // Allow "/me" alias or exact ownership match; block cross-user IDOR attempts
+  if (paramUserId && paramUserId !== "me" && paramUserId !== authUserId) {
+    res
+      .status(403)
+      .json({ message: "Forbidden: you can only access your own workspace." });
+    return null;
+  }
+
+  return authUserId;
+}
+
 export async function getWorkspace(req, res, next) {
   try {
-    const userId = String(req.params.userId || "").trim();
-    if (!userId) {
-      return res.status(400).json({ message: "userId is required." });
-    }
+    const userId = authorizeUserId(req, res);
+    if (!userId) return;
 
     const { doc, isMongo } = await getOrCreateWorkspace(userId);
     return res.status(200).json({
@@ -111,10 +129,8 @@ export async function getWorkspace(req, res, next) {
 
 export async function updateWorkspaceProfile(req, res, next) {
   try {
-    const userId = String(req.params.userId || "").trim();
-    if (!userId) {
-      return res.status(400).json({ message: "userId is required." });
-    }
+    const userId = authorizeUserId(req, res);
+    if (!userId) return;
 
     const handle = String(req.body?.handle || "").trim().slice(0, 40);
     const bio = String(req.body?.bio || "").trim().slice(0, 220);
@@ -145,14 +161,13 @@ export async function updateWorkspaceProfile(req, res, next) {
 
 export async function saveLectureNote(req, res, next) {
   try {
-    const userId = String(req.params.userId || "").trim();
+    const userId = authorizeUserId(req, res);
+    if (!userId) return;
     const lectureId = String(req.params.lectureId || "").trim();
     const content = String(req.body?.content ?? "").slice(0, 20000);
 
-    if (!userId || !lectureId) {
-      return res
-        .status(400)
-        .json({ message: "userId and lectureId are required." });
+    if (!lectureId) {
+      return res.status(400).json({ message: "lectureId is required." });
     }
 
     const { doc, isMongo } = await getOrCreateWorkspace(userId);
@@ -176,13 +191,14 @@ export async function saveLectureNote(req, res, next) {
 
 export async function toggleChapterProgress(req, res, next) {
   try {
-    const userId = String(req.params.userId || "").trim();
+    const userId = authorizeUserId(req, res);
+    if (!userId) return;
     const lectureId = String(req.params.lectureId || "").trim();
     const chapterId = String(req.body?.chapterId || "").trim();
 
-    if (!userId || !lectureId || !chapterId) {
+    if (!lectureId || !chapterId) {
       return res.status(400).json({
-        message: "userId, lectureId, and chapterId are required.",
+        message: "lectureId and chapterId are required.",
       });
     }
 
@@ -229,17 +245,16 @@ export async function toggleChapterProgress(req, res, next) {
 
 export async function createPlaylist(req, res, next) {
   try {
-    const userId = String(req.params.userId || "").trim();
+    const userId = authorizeUserId(req, res);
+    if (!userId) return;
     const title = String(req.body?.title || "").trim();
     const subject = String(req.body?.subject || "General").trim();
     const lectureId = req.body?.lectureId
       ? String(req.body.lectureId).trim()
       : null;
 
-    if (!userId || !title) {
-      return res
-        .status(400)
-        .json({ message: "userId and playlist title are required." });
+    if (!title) {
+      return res.status(400).json({ message: "Playlist title is required." });
     }
 
     const { doc, isMongo } = await getOrCreateWorkspace(userId);
@@ -269,10 +284,8 @@ export async function createPlaylist(req, res, next) {
 
 export async function markNotificationsRead(req, res, next) {
   try {
-    const userId = String(req.params.userId || "").trim();
-    if (!userId) {
-      return res.status(400).json({ message: "userId is required." });
-    }
+    const userId = authorizeUserId(req, res);
+    if (!userId) return;
 
     const { doc, isMongo } = await getOrCreateWorkspace(userId);
     doc.notifications = doc.notifications.map((nt) => ({

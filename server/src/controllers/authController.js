@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { User } from "../models/User.js";
 import { getDbStatus } from "../config/db.js";
+import { signAuthToken } from "../utils/token.js";
 
 const memoryUsers = new Map();
 
@@ -53,9 +54,11 @@ export async function registerUser(req, res, next) {
           .json({ message: "An account with this email already exists." });
       }
       const user = await User.create({ name, email, passwordHash });
+      const safeUser = { id: String(user._id), name: user.name, email: user.email };
       return res.status(201).json({
         message: "Account created successfully.",
-        user: { id: user._id, name: user.name, email: user.email },
+        user: safeUser,
+        token: signAuthToken(safeUser),
         storage: "mongodb",
       });
     }
@@ -73,10 +76,12 @@ export async function registerUser(req, res, next) {
       createdAt: new Date().toISOString(),
     };
     memoryUsers.set(email, user);
+    const safeUser = { id: user.id, name: user.name, email: user.email };
 
     return res.status(201).json({
       message: "Account created successfully.",
-      user: { id: user.id, name: user.name, email: user.email },
+      user: safeUser,
+      token: signAuthToken(safeUser),
       storage: "memory",
     });
   } catch (error) {
@@ -100,9 +105,11 @@ export async function loginUser(req, res, next) {
       if (!user || !verifyPassword(password, user.passwordHash)) {
         return res.status(401).json({ message: "Invalid email or password." });
       }
+      const safeUser = { id: String(user._id), name: user.name, email: user.email };
       return res.status(200).json({
         message: "Signed in successfully.",
-        user: { id: user._id, name: user.name, email: user.email },
+        user: safeUser,
+        token: signAuthToken(safeUser),
         storage: "mongodb",
       });
     }
@@ -112,12 +119,20 @@ export async function loginUser(req, res, next) {
       return res.status(401).json({ message: "Invalid email or password." });
     }
 
+    const safeUser = { id: user.id, name: user.name, email: user.email };
     return res.status(200).json({
       message: "Signed in successfully.",
-      user: { id: user.id, name: user.name, email: user.email },
+      user: safeUser,
+      token: signAuthToken(safeUser),
       storage: "memory",
     });
   } catch (error) {
     next(error);
   }
+}
+
+export async function getCurrentUser(req, res) {
+  return res.status(200).json({
+    user: req.user,
+  });
 }

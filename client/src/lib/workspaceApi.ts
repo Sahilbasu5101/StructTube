@@ -1,4 +1,5 @@
 import type { NotificationItem, PlaylistItem } from "../types/app";
+import { getAuthToken } from "./api";
 
 const API_BASE = "/api/workspace";
 
@@ -16,6 +17,14 @@ export interface RemoteWorkspace {
   notifications: NotificationItem[];
 }
 
+function buildAuthHeaders(extra?: Record<string, string>): HeadersInit {
+  const token = getAuthToken();
+  return {
+    ...(extra ?? {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 async function parseJson<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -29,7 +38,9 @@ async function parseJson<T>(response: Response): Promise<T> {
 }
 
 export async function fetchWorkspace(userId: string) {
-  const res = await fetch(`${API_BASE}/${encodeURIComponent(userId)}`);
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(userId)}`, {
+    headers: buildAuthHeaders(),
+  });
   return parseJson<{ workspace: RemoteWorkspace; storage: string }>(res);
 }
 
@@ -39,7 +50,7 @@ export async function patchRemoteProfile(
 ) {
   const res = await fetch(`${API_BASE}/${encodeURIComponent(userId)}/profile`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
   return parseJson<{ message: string; profile: RemoteWorkspace["profile"] }>(res);
@@ -56,7 +67,7 @@ export async function saveRemoteLectureNote(
     )}`,
     {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ content }),
     }
   );
@@ -76,7 +87,7 @@ export async function toggleRemoteChapter(
     )}/toggle`,
     {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ chapterId }),
     }
   );
@@ -96,7 +107,7 @@ export async function createRemotePlaylist(
     `${API_BASE}/${encodeURIComponent(userId)}/playlists`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     }
   );
@@ -106,7 +117,10 @@ export async function createRemotePlaylist(
 export async function markRemoteNotificationsRead(userId: string) {
   const res = await fetch(
     `${API_BASE}/${encodeURIComponent(userId)}/notifications/read-all`,
-    { method: "POST" }
+    {
+      method: "POST",
+      headers: buildAuthHeaders(),
+    }
   );
   return parseJson<{ message: string; notifications: NotificationItem[] }>(res);
 }

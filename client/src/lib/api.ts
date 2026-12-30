@@ -1,6 +1,27 @@
 import type { AuthUser, LandingData } from "../types/landing";
 
 const API_BASE = "/api";
+const TOKEN_STORAGE_KEY = "structtube_auth_token";
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null) {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 async function parseJson<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
@@ -47,7 +68,13 @@ export async function registerAccount(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return parseJson<{ message: string; user: AuthUser }>(res);
+  const data = await parseJson<{
+    message: string;
+    user: AuthUser;
+    token?: string;
+  }>(res);
+  if (data.token) setAuthToken(data.token);
+  return data;
 }
 
 export async function loginAccount(payload: {
@@ -59,5 +86,26 @@ export async function loginAccount(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return parseJson<{ message: string; user: AuthUser }>(res);
+  const data = await parseJson<{
+    message: string;
+    user: AuthUser;
+    token?: string;
+  }>(res);
+  if (data.token) setAuthToken(data.token);
+  return data;
+}
+
+export async function fetchCurrentUser(): Promise<AuthUser | null> {
+  const token = getAuthToken();
+  if (!token) return null;
+
+  const res = await fetch(`${API_BASE}/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401) {
+    setAuthToken(null);
+    return null;
+  }
+  const data = await parseJson<{ user: AuthUser }>(res);
+  return data.user;
 }

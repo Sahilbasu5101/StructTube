@@ -15,7 +15,7 @@ import { AuthModal } from "./components/landing/auth-modal";
 import { AppLayout } from "./components/app/AppLayout";
 import { DEFAULT_LANDING_DATA } from "./data/landingData";
 import { MOCK_USER_PROFILE } from "./data/mockAppData";
-import { fetchLandingData } from "./lib/api";
+import { fetchCurrentUser, fetchLandingData, setAuthToken } from "./lib/api";
 import type { AuthModalMode, AuthUser, LandingData } from "./types/landing";
 
 const HomePage = lazy(() =>
@@ -74,6 +74,32 @@ export function App() {
     };
   }, []);
 
+  // Re-verify stored JWT session with backend when server is reachable
+  useEffect(() => {
+    let active = true;
+    fetchCurrentUser()
+      .then((verifiedUser) => {
+        if (!active) return;
+        if (verifiedUser) {
+          setUser(verifiedUser);
+          try {
+            localStorage.setItem(
+              USER_STORAGE_KEY,
+              JSON.stringify(verifiedUser)
+            );
+          } catch {
+            // Ignore storage errors
+          }
+        }
+      })
+      .catch(() => {
+        // Keep cached user if backend is temporarily offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const openAuth = (mode: AuthModalMode) => {
     setAuthModalMode(mode);
     setAuthModalOpen(true);
@@ -92,6 +118,7 @@ export function App() {
 
   const handleSignOut = () => {
     setUser(null);
+    setAuthToken(null);
     try {
       localStorage.removeItem(USER_STORAGE_KEY);
     } catch {
