@@ -1,11 +1,24 @@
-import { Link } from "react-router-dom";
-import { ArrowRight, BookOpen, Clock, Flame, PlayCircle } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  ArrowRight,
+  BookOpen,
+  Clock,
+  Flame,
+  Link2,
+  Loader2,
+  PlayCircle,
+} from "lucide-react";
 import { Button } from "../components/ui/button";
 import {
   MOCK_LECTURE_PROGRESS,
   MOCK_LECTURES,
   MOCK_USER_PROFILE,
 } from "../data/mockAppData";
+import {
+  loadCustomLectures,
+  resolveYoutubeLecture,
+} from "../lib/youtube";
 import type { AuthUser } from "../types/landing";
 
 interface HomePageProps {
@@ -14,7 +27,32 @@ interface HomePageProps {
 
 export function HomePage({ user }: HomePageProps) {
   const firstName = user.name.split(" ")[0];
-  const currentLecture = MOCK_LECTURES[0];
+  const navigate = useNavigate();
+  const [urlInput, setUrlInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const recentCustom = loadCustomLectures()[0];
+  const currentLecture = recentCustom ?? MOCK_LECTURES[0];
+  const resumeHref = recentCustom
+    ? `/app/classroom?v=${recentCustom.id.replace(/^yt-/, "")}`
+    : "/app/classroom";
+
+  const handleStartYoutube = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const { videoId } = await resolveYoutubeLecture(urlInput);
+      navigate(`/app/classroom?v=${videoId}`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Please enter a valid YouTube URL."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const quickStats = [
     {
@@ -39,7 +77,7 @@ export function HomePage({ user }: HomePageProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Welcome Banner */}
+      {/* Welcome Banner + Paste YouTube Link Box */}
       <section className="surface-card p-6 sm:p-8">
         <span className="inline-flex rounded-full bg-lavender-deep px-3 py-1 text-xs font-semibold text-sky-deep">
           Welcome back
@@ -51,15 +89,69 @@ export function HomePage({ user }: HomePageProps) {
           "{MOCK_USER_PROFILE.quote}"
         </p>
 
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Link to="/app/classroom">
-            <Button variant="primary" size="md">
+        {/* Paste YouTube URL Form */}
+        <form
+          onSubmit={handleStartYoutube}
+          className="mt-6 flex max-w-2xl flex-col gap-2"
+        >
+          <div className="flex flex-col gap-2 rounded-2xl border border-border bg-muted/70 p-2 sm:flex-row sm:items-center sm:rounded-full">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-2.5">
+              <Link2 className="h-4 w-4 shrink-0 text-sky-deep" />
+              <input
+                type="text"
+                value={urlInput}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Paste any YouTube lecture link (watch, youtu.be, shorts)..."
+                aria-label="YouTube lecture URL"
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+            </div>
+
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={loading}
+              className="shrink-0"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading...</span>
+                </>
+              ) : (
+                <>
+                  <span>Start Learning</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </Button>
+          </div>
+
+          {error ? (
+            <p role="alert" className="pl-2 text-xs font-medium text-peach-deep">
+              {error}
+            </p>
+          ) : (
+            <p className="pl-2 text-xs text-muted-foreground">
+              Opens straight in your distraction-free Classroom with notes,
+              chapters, quizzes & chat synced to that video.
+            </p>
+          )}
+        </form>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Link to={resumeHref}>
+            <Button variant="secondary" size="sm">
               <PlayCircle className="h-4 w-4" />
               <span>Resume Classroom</span>
             </Button>
           </Link>
           <Link to="/app/profile">
-            <Button variant="secondary" size="md">
+            <Button variant="ghost" size="sm">
               <span>View Profile & Heatmap</span>
               <ArrowRight className="h-4 w-4" />
             </Button>
@@ -112,12 +204,13 @@ export function HomePage({ user }: HomePageProps) {
                 />
               </div>
               <span className="text-xs font-semibold text-muted-foreground">
-                {currentLecture.progressPercent}% done · {currentLecture.durationLabel}
+                {currentLecture.progressPercent}% done ·{" "}
+                {currentLecture.durationLabel}
               </span>
             </div>
           </div>
 
-          <Link to="/app/classroom">
+          <Link to={resumeHref}>
             <Button variant="primary" size="sm">
               <span>Continue</span>
               <ArrowRight className="h-4 w-4" />

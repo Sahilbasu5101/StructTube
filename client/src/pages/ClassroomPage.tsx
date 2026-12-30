@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   BookmarkPlus,
   Columns2,
   FileText,
   HelpCircle,
+  Loader2,
   MessageSquareText,
   Rows2,
   Sparkles,
@@ -24,11 +26,17 @@ import {
   saveRemoteLectureNote,
   toggleRemoteChapter,
 } from "../lib/workspaceApi";
+import {
+  extractYoutubeVideoId,
+  loadCustomLectures,
+  resolveYoutubeLecture,
+} from "../lib/youtube";
 import { cn } from "../lib/utils";
 import type {
   ChapterItem,
   ChatMessage,
   ClassroomTab,
+  Lecture,
   PlaylistItem,
 } from "../types/app";
 
@@ -49,14 +57,42 @@ interface ClassroomPageProps {
 
 export function ClassroomPage({ userId }: ClassroomPageProps) {
   const shouldReduceMotion = useReducedMotion();
-  const [activeLectureId, setActiveLectureId] = useState(MOCK_LECTURES[0].id);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedVideoId = extractYoutubeVideoId(searchParams.get("v") ?? "");
+
+  const [customLectures, setCustomLectures] = useState<Lecture[]>(() =>
+    loadCustomLectures()
+  );
+  const [resolvingVideo, setResolvingVideo] = useState(false);
+
+  const allLectures = useMemo(() => {
+    const merged = [...customLectures, ...MOCK_LECTURES];
+    const seen = new Set<string>();
+    return merged.filter((lec) => {
+      if (seen.has(lec.id)) return false;
+      seen.add(lec.id);
+      return true;
+    });
+  }, [customLectures]);
+
+  const initialLecture = useMemo(() => {
+    if (requestedVideoId) {
+      const targetId = `yt-${requestedVideoId}`;
+      const match = allLectures.find((lec) => lec.id === targetId);
+      if (match) return match;
+    }
+    return allLectures[0];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [activeLectureId, setActiveLectureId] = useState(initialLecture.id);
   const [chaptersByLecture, setChaptersByLecture] = useState<
     Record<string, ChapterItem[]>
   >(() =>
-    Object.fromEntries(MOCK_LECTURES.map((lec) => [lec.id, lec.chapters]))
+    Object.fromEntries(allLectures.map((lec) => [lec.id, lec.chapters]))
   );
   const [activeChapterId, setActiveChapterId] = useState(
-    MOCK_LECTURES[0].chapters[0].id
+    initialLecture.chapters[0].id
   );
   const [activeTab, setActiveTab] = useState<ClassroomTab>("notepad");
   const [toolsExpanded, setToolsExpanded] = useState(false);
@@ -75,6 +111,70 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
     [MOCK_LECTURES[0].id]: [MOCK_PLAYLISTS[0].id],
   });
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
+
+  // Automatically load/resolve video whenever ?v=<videoId> changes in URL
+  useEffect(() => {
+    if (!requestedVideoId) return;
+    const targetId = `yt-${requestedVideoId}`;
+    const existing = allLectures.find((lec) => lec.id === targetId);
+
+    if (existing) {
+      setActiveLectureId(existing.id);
+      setActiveChapterId(existing.chapters[0].id);
+      setChaptersByLecture((prev) =>
+        prev[existing.id] ? prev : { ...prev, [existing.id]: existing.chapters }
+      );
+      setChatByLecture((prev) =>
+        prev[existing.id]
+          ? prev
+          : {
+              ...prev,
+              [existing.id]: [
+                {
+                  id: `welcome-${existing.id}`,
+                  role: "assistant",
+                  content: `Loaded "${existing.title}"! Ask anything about this video or take timestamped notes in Notepad.`,
+                },
+              ],
+            }
+      );
+      return;
+    }
+
+    let cancelled = false;
+    setResolvingVideo(true);
+    resolveYoutubeLecture(requestedVideoId)
+      .then(({ lecture }) => {
+        if (cancelled) return;
+        setCustomLectures((prev) => [
+          lecture,
+          ...prev.filter((item) => item.id !== lecture.id),
+        ]);
+        setChaptersByLecture((prev) => ({
+          ...prev,
+          [lecture.id]: lecture.chapters,
+        }));
+        setChatByLecture((prev) => ({
+          ...prev,
+          [lecture.id]: [
+            {
+              id: `welcome-${lecture.id}`,
+              role: "assistant",
+              content: `Loaded "${lecture.title}"! Ask anything about this video or take timestamped notes in Notepad.`,
+            },
+          ],
+        }));
+        setActiveLectureId(lecture.id);
+        setActiveChapterId(lecture.chapters[0].id);
+      })
+      .finally(() => {
+        if (!cancelled) setResolvingVideo(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requestedVideoId, allLectures]);
 
   // Hydrate completed chapters & playlists from backend when available
   useEffect(() => {
@@ -111,8 +211,8 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
 
   const activeLecture = useMemo(
     () =>
-      MOCK_LECTURES.find((lec) => lec.id === activeLectureId) ?? MOCK_LECTURES[0],
-    [activeLectureId]
+      allLectures.find((lec) => lec.id === activeLectureId) ?? allLectures[0],
+    [activeLectureId, allLectures]
   );
 
   const activeChapters =
@@ -129,10 +229,15 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
   const selectedPlaylistIds = savedPlaylistMap[activeLecture.id] ?? [];
 
   const handleSelectLecture = (lectureId: string) => {
-    const nextLecture = MOCK_LECTURES.find((lec) => lec.id === lectureId);
+    const nextLecture = allLectures.find((lec) => lec.id === lectureId);
     if (!nextLecture) return;
     setActiveLectureId(lectureId);
     setActiveChapterId(nextLecture.chapters[0].id);
+    if (lectureId.startsWith("yt-")) {
+      setSearchParams({ v: lectureId.replace(/^yt-/, "") }, { replace: true });
+    } else {
+      setSearchParams({}, { replace: true });
+    }
   };
 
   const handleToggleChapterComplete = (chapterId: string) => {
@@ -229,8 +334,11 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
               {activeLecture.lengthType} · {activeLecture.durationLabel}
             </span>
           </div>
-          <h1 className="mt-1.5 font-display text-xl font-semibold text-foreground sm:text-2xl">
-            {activeLecture.title}
+          <h1 className="mt-1.5 flex items-center gap-2 font-display text-xl font-semibold text-foreground sm:text-2xl">
+            <span>{activeLecture.title}</span>
+            {resolvingVideo && (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-deep" />
+            )}
           </h1>
         </div>
 
@@ -328,7 +436,7 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
 
           {splitLayout && (
             <ClassroomSidebar
-              lectures={MOCK_LECTURES}
+              lectures={allLectures}
               activeLecture={activeLecture}
               chapters={activeChapters}
               activeChapterId={activeChapter.id}
@@ -342,7 +450,7 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
         {/* Right Column: Sidebar (default) OR Docked Tools (splitLayout) */}
         {!splitLayout ? (
           <ClassroomSidebar
-            lectures={MOCK_LECTURES}
+            lectures={allLectures}
             activeLecture={activeLecture}
             chapters={activeChapters}
             activeChapterId={activeChapter.id}
