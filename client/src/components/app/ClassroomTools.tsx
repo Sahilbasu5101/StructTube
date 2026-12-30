@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useDebouncedSave } from "../../hooks/useDebouncedSave";
 import { cn } from "../../lib/utils";
 import type {
   ChapterItem,
@@ -27,6 +28,7 @@ interface ClassroomToolsProps {
   activeChapter: ChapterItem;
   chatMessages: ChatMessage[];
   onSendChatMessage: (content: string) => void;
+  onNotePersist?: (content: string) => void;
   expanded: boolean;
   onToggleExpand: () => void;
 }
@@ -45,6 +47,7 @@ export function ClassroomTools({
   activeChapter,
   chatMessages,
   onSendChatMessage,
+  onNotePersist,
   expanded,
   onToggleExpand,
 }: ClassroomToolsProps) {
@@ -85,6 +88,9 @@ export function ClassroomTools({
       // Ignore storage quota errors
     }
   }, [lecture.id, noteText]);
+
+  // Debounced backend sync so typing never spams PUT requests
+  useDebouncedSave(noteText, onNotePersist, 700);
 
   // Scroll Ask-the-Lecture chat to latest message
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   BookmarkPlus,
@@ -18,6 +18,12 @@ import {
   MOCK_LECTURES,
   MOCK_PLAYLISTS,
 } from "../data/mockAppData";
+import {
+  createRemotePlaylist,
+  fetchWorkspace,
+  saveRemoteLectureNote,
+  toggleRemoteChapter,
+} from "../lib/workspaceApi";
 import { cn } from "../lib/utils";
 import type {
   ChapterItem,
@@ -37,7 +43,11 @@ const TOOL_TABS: {
   { id: "ask-lecture", label: "Ask Lecture", icon: MessageSquareText },
 ];
 
-export function ClassroomPage() {
+interface ClassroomPageProps {
+  userId?: string;
+}
+
+export function ClassroomPage({ userId }: ClassroomPageProps) {
   const shouldReduceMotion = useReducedMotion();
   const [activeLectureId, setActiveLectureId] = useState(MOCK_LECTURES[0].id);
   const [chaptersByLecture, setChaptersByLecture] = useState<
@@ -65,6 +75,39 @@ export function ClassroomPage() {
     [MOCK_LECTURES[0].id]: [MOCK_PLAYLISTS[0].id],
   });
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
+
+  // Hydrate completed chapters & playlists from backend when available
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    fetchWorkspace(userId)
+      .then(({ workspace }) => {
+        if (!active) return;
+        if (workspace.playlists.length > 0) {
+          setPlaylists(workspace.playlists);
+        }
+        setChaptersByLecture((prev) => {
+          const next = { ...prev };
+          Object.entries(workspace.completedChapters).forEach(
+            ([lecId, doneIds]) => {
+              const base = next[lecId];
+              if (!base) return;
+              next[lecId] = base.map((ch) => ({
+                ...ch,
+                completed: doneIds.includes(ch.id),
+              }));
+            }
+          );
+          return next;
+        });
+      })
+      .catch(() => {
+        // Keep local mock defaults when server isn't running
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   const activeLecture = useMemo(
     () =>
@@ -99,6 +142,11 @@ export function ClassroomPage() {
         (ch) => (ch.id === chapterId ? { ...ch, completed: !ch.completed } : ch)
       ),
     }));
+    if (userId) {
+      toggleRemoteChapter(userId, activeLecture.id, chapterId).catch(() => {
+        // Optimistic update stays intact offline
+      });
+    }
   };
 
   const handleSendChatMessage = (content: string) => {
@@ -150,6 +198,22 @@ export function ClassroomPage() {
       ...prev,
       [activeLecture.id]: [...(prev[activeLecture.id] ?? []), newPlaylist.id],
     }));
+    if (userId) {
+      createRemotePlaylist(userId, {
+        title,
+        subject,
+        lectureId: activeLecture.id,
+      }).catch(() => {
+        // Keep local playlist offline
+      });
+    }
+  };
+
+  const handlePersistNote = (content: string) => {
+    if (!userId) return;
+    saveRemoteLectureNote(userId, activeLecture.id, content).catch(() => {
+      // Notes remain safely persisted in localStorage offline
+    });
   };
 
   return (
@@ -336,6 +400,7 @@ export function ClassroomPage() {
               activeChapter={activeChapter}
               chatMessages={chatByLecture[activeLecture.id] ?? []}
               onSendChatMessage={handleSendChatMessage}
+              onNotePersist={handlePersistNote}
               expanded={toolsExpanded}
               onToggleExpand={() => setToolsExpanded((prev) => !prev)}
             />
@@ -392,6 +457,7 @@ export function ClassroomPage() {
             activeChapter={activeChapter}
             chatMessages={chatByLecture[activeLecture.id] ?? []}
             onSendChatMessage={handleSendChatMessage}
+            onNotePersist={handlePersistNote}
             expanded={toolsExpanded}
             onToggleExpand={() => setToolsExpanded((prev) => !prev)}
           />

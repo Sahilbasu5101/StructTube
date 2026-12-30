@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { Navbar } from "./components/landing/navbar";
@@ -13,12 +13,31 @@ import { FinalCta } from "./components/landing/final-cta";
 import { Footer } from "./components/landing/footer";
 import { AuthModal } from "./components/landing/auth-modal";
 import { AppLayout } from "./components/app/AppLayout";
-import { HomePage } from "./pages/HomePage";
-import { ClassroomPage } from "./pages/ClassroomPage";
 import { DEFAULT_LANDING_DATA } from "./data/landingData";
 import { MOCK_USER_PROFILE } from "./data/mockAppData";
 import { fetchLandingData } from "./lib/api";
 import type { AuthModalMode, AuthUser, LandingData } from "./types/landing";
+
+const HomePage = lazy(() =>
+  import("./pages/HomePage").then((m) => ({ default: m.HomePage }))
+);
+const ClassroomPage = lazy(() =>
+  import("./pages/ClassroomPage").then((m) => ({ default: m.ClassroomPage }))
+);
+const ProfilePage = lazy(() =>
+  import("./pages/ProfilePage").then((m) => ({ default: m.ProfilePage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="surface-card flex min-h-[260px] items-center justify-center p-8">
+      <div className="flex items-center gap-3 text-sm font-medium text-muted-foreground">
+        <span className="h-3 w-3 animate-pulse rounded-full bg-primary" />
+        <span>Loading workspace...</span>
+      </div>
+    </div>
+  );
+}
 
 const USER_STORAGE_KEY = "structtube_auth_user";
 
@@ -140,14 +159,28 @@ export function App() {
           }
         >
           <Route index element={<Navigate to="/app/home" replace />} />
-          <Route path="home" element={<HomePage user={user!} />} />
-          <Route path="classroom" element={<ClassroomPage />} />
+          <Route
+            path="home"
+            element={
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <HomePage user={user!} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="classroom"
+            element={
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <ClassroomPage userId={user!.id} />
+              </Suspense>
+            }
+          />
           <Route
             path="profile"
             element={
-              <div className="surface-card p-8 text-center text-sm text-muted-foreground">
-                Profile Page — Step 6 mein banayenge!
-              </div>
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <ProfilePage userId={user!.id} />
+              </Suspense>
             }
           />
         </Route>

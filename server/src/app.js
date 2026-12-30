@@ -3,6 +3,7 @@ import cors from "cors";
 import landingRoutes from "./routes/landingRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import lectureRoutes from "./routes/lectureRoutes.js";
+import workspaceRoutes from "./routes/workspaceRoutes.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 
 export function createApp() {
@@ -31,6 +32,7 @@ export function createApp() {
   app.use("/api", landingRoutes);
   app.use("/api/auth", authRoutes);
   app.use("/api/lectures", lectureRoutes);
+  app.use("/api/workspace", workspaceRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
