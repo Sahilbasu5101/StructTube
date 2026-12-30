@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { Navbar } from "./components/landing/navbar";
 import { Hero } from "./components/landing/hero";
@@ -11,16 +12,32 @@ import { Benefits } from "./components/landing/benefits";
 import { FinalCta } from "./components/landing/final-cta";
 import { Footer } from "./components/landing/footer";
 import { AuthModal } from "./components/landing/auth-modal";
+import { AppLayout } from "./components/app/AppLayout";
+import { HomePage } from "./pages/HomePage";
+import { ClassroomPage } from "./pages/ClassroomPage";
 import { DEFAULT_LANDING_DATA } from "./data/landingData";
+import { MOCK_USER_PROFILE } from "./data/mockAppData";
 import { fetchLandingData } from "./lib/api";
 import type { AuthModalMode, AuthUser, LandingData } from "./types/landing";
+
+const USER_STORAGE_KEY = "structtube_auth_user";
+
+function readStoredUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function App() {
   const [landingData, setLandingData] =
     useState<LandingData>(DEFAULT_LANDING_DATA);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>("signup");
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(readStoredUser);
+  const navigate = useNavigate();
 
   useEffect(() => {
     let active = true;
@@ -31,7 +48,7 @@ export function App() {
         }
       })
       .catch(() => {
-        // Gracefully keep default static landing content if API isn't started yet
+        // Keep static landing content if API isn't running
       });
     return () => {
       active = false;
@@ -43,39 +60,101 @@ export function App() {
     setAuthModalOpen(true);
   };
 
+  const handleAuthenticated = (authenticatedUser: AuthUser) => {
+    setUser(authenticatedUser);
+    try {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(authenticatedUser));
+    } catch {
+      // Ignore storage errors
+    }
+    setAuthModalOpen(false);
+    navigate("/app/home");
+  };
+
+  const handleSignOut = () => {
+    setUser(null);
+    try {
+      localStorage.removeItem(USER_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-background text-foreground">
-        <Navbar
-          user={user}
-          onOpenAuth={openAuth}
-          onSignOut={() => setUser(null)}
+      <Routes>
+        {/* Public Landing Page */}
+        <Route
+          path="/"
+          element={
+            <div className="min-h-screen bg-background text-foreground">
+              <Navbar
+                user={user}
+                onOpenAuth={openAuth}
+                onSignOut={handleSignOut}
+              />
+              <main>
+                <Hero
+                  featuredLecture={landingData.featuredLecture}
+                  onGetStarted={() =>
+                    user ? navigate("/app/home") : openAuth("signup")
+                  }
+                />
+                <CourseMarquee courses={landingData.marqueeCourses} />
+                <Problems />
+                <Features />
+                <HowItWorks />
+                <WorkspaceShowcase />
+                <Benefits />
+                <FinalCta
+                  onGetStarted={() =>
+                    user ? navigate("/app/home") : openAuth("signup")
+                  }
+                />
+              </main>
+              <Footer />
+              <AuthModal
+                open={authModalOpen}
+                mode={authModalMode}
+                onClose={() => setAuthModalOpen(false)}
+                onSwitchMode={setAuthModalMode}
+                onAuthenticated={handleAuthenticated}
+              />
+            </div>
+          }
         />
 
-        <main>
-          <Hero
-            featuredLecture={landingData.featuredLecture}
-            onGetStarted={() => openAuth("signup")}
+        {/* Protected App Routes */}
+        <Route
+          path="/app"
+          element={
+            user ? (
+              <AppLayout
+                user={user}
+                streakDays={MOCK_USER_PROFILE.currentStreak}
+                onSignOut={handleSignOut}
+              />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        >
+          <Route index element={<Navigate to="/app/home" replace />} />
+          <Route path="home" element={<HomePage user={user!} />} />
+          <Route path="classroom" element={<ClassroomPage />} />
+          <Route
+            path="profile"
+            element={
+              <div className="surface-card p-8 text-center text-sm text-muted-foreground">
+                Profile Page — Step 6 mein banayenge!
+              </div>
+            }
           />
-          <CourseMarquee courses={landingData.marqueeCourses} />
-          <Problems />
-          <Features />
-          <HowItWorks />
-          <WorkspaceShowcase />
-          <Benefits />
-          <FinalCta onGetStarted={() => openAuth("signup")} />
-        </main>
+        </Route>
 
-        <Footer />
-
-        <AuthModal
-          open={authModalOpen}
-          mode={authModalMode}
-          onClose={() => setAuthModalOpen(false)}
-          onSwitchMode={setAuthModalMode}
-          onAuthenticated={(authenticatedUser) => setUser(authenticatedUser)}
-        />
-      </div>
+        {/* Catch-all fallback */}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </MotionConfig>
   );
 }
