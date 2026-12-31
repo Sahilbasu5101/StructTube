@@ -189,25 +189,37 @@ export function App() {
           <Route
             path="home"
             element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <HomePage user={user!} />
-              </Suspense>
+              user ? (
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <HomePage user={user} />
+                </Suspense>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
           <Route
             path="classroom"
             element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <ClassroomPage userId={user!.id} />
-              </Suspense>
+              user ? (
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <ClassroomPage userId={user.id} />
+                </Suspense>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
           <Route
             path="profile"
             element={
-              <Suspense fallback={<RouteLoadingFallback />}>
-                <ProfilePage userId={user!.id} />
-              </Suspense>
+              user ? (
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <ProfilePage userId={user.id} />
+                </Suspense>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
         </Route>

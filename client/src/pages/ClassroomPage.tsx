@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   BookmarkPlus,
+  Check,
   Columns2,
   FileText,
   HelpCircle,
@@ -15,18 +16,33 @@ import { Button } from "../components/ui/button";
 import { ClassroomSidebar } from "../components/app/ClassroomSidebar";
 import { ClassroomTools } from "../components/app/ClassroomTools";
 import { AddToPlaylistModal } from "../components/app/AddToPlaylistModal";
+import { YouTubeResumePlayer } from "../components/app/YouTubeResumePlayer";
+import { INITIAL_LECTURE_CHAT, MOCK_LECTURES } from "../data/mockAppData";
 import {
-  INITIAL_LECTURE_CHAT,
-  MOCK_LECTURES,
-  MOCK_PLAYLISTS,
-} from "../data/mockAppData";
+  buildVideoEntry,
+  getVideoIdFromLecture,
+  isVideoInAnyPlaylist,
+  loadLocalHistory,
+  loadLocalPlaybackMap,
+  loadLocalPlaylists,
+  saveLocalHistory,
+  saveLocalPlaybackMap,
+  saveLocalPlaylists,
+  withDerivedPlaylistCounts,
+} from "../lib/libraryStore";
 import {
+  addRemoteVideoToPlaylist,
   createRemotePlaylist,
+  fetchSavedLectures,
   fetchWorkspace,
+  removeRemoteVideoFromPlaylist,
   saveRemoteLectureNote,
+  saveRemotePlaybackProgress,
   toggleRemoteChapter,
+  upsertRemoteHistory,
 } from "../lib/workspaceApi";
 import {
+  buildLectureFromVideoId,
   extractYoutubeVideoId,
   loadCustomLectures,
   resolveYoutubeLecture,
@@ -37,7 +53,9 @@ import type {
   ChatMessage,
   ClassroomTab,
   Lecture,
+  PlaybackProgress,
   PlaylistItem,
+  VideoEntry,
 } from "../types/app";
 
 const TOOL_TABS: {
@@ -59,12 +77,48 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
   const shouldReduceMotion = useReducedMotion();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedVideoId = extractYoutubeVideoId(searchParams.get("v") ?? "");
+  const requestedPlaylistId = searchParams.get("pl")?.trim() || null;
+  const requestedStartParam = Number(searchParams.get("t"));
+  const explicitStartSec =
+    Number.isFinite(requestedStartParam) && requestedStartParam >= 0
+      ? Math.floor(requestedStartParam)
+      : null;
 
   const [customLectures, setCustomLectures] = useState<Lecture[]>(() =>
     loadCustomLectures()
   );
   const [resolvingVideo, setResolvingVideo] = useState(false);
 
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>(() =>
+    loadLocalPlaylists()
+  );
+  const [history, setHistory] = useState<VideoEntry[]>(() =>
+    loadLocalHistory()
+  );
+  const [playbackMap, setPlaybackMap] = useState<
+    Record<string, PlaybackProgress>
+  >(() => loadLocalPlaybackMap());
+  const [workspaceHydrated, setWorkspaceHydrated] = useState(!userId);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Merge custom + mock lectures (deduped by id)
   const allLectures = useMemo(() => {
     const merged = [...customLectures, ...MOCK_LECTURES];
     const seen = new Set<string>();
@@ -75,10 +129,19 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
     });
   }, [customLectures]);
 
+  const findLectureByVideoId = useCallback(
+    (vid: string) =>
+      allLectures.find((lec) => getVideoIdFromLecture(lec) === vid) ??
+      allLectures.find((lec) => lec.id === `yt-${vid}`),
+    [allLectures]
+  );
+
   const initialLecture = useMemo(() => {
     if (requestedVideoId) {
-      const targetId = `yt-${requestedVideoId}`;
-      const match = allLectures.find((lec) => lec.id === targetId);
+      const match =
+        allLectures.find(
+          (lec) => getVideoIdFromLecture(lec) === requestedVideoId
+        ) ?? null;
       if (match) return match;
     }
     return allLectures[0];
@@ -104,21 +167,93 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
       MOCK_LECTURES.map((lec) => [lec.id, INITIAL_LECTURE_CHAT])
     )
   );
-  const [playlists, setPlaylists] = useState<PlaylistItem[]>(MOCK_PLAYLISTS);
-  const [savedPlaylistMap, setSavedPlaylistMap] = useState<
-    Record<string, string[]>
-  >({
-    [MOCK_LECTURES[0].id]: [MOCK_PLAYLISTS[0].id],
-  });
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
+
+  // Track which video ID was last switched to so chapter selection doesn't reset unexpectedly
+  const lastSwitchedVideoIdRef = useRef<string | null>(
+    getVideoIdFromLecture(initialLecture)
+  );
+
+  // Hydrate workspace (playlists, history, playback progress, saved lectures, chapters)
+  useEffect(() => {
+    if (!userId) {
+      setWorkspaceHydrated(true);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      fetchWorkspace(userId),
+      fetchSavedLectures(userId).catch(() => ({ lectures: [] as Lecture[] })),
+    ])
+      .then(([{ workspace }, savedRes]) => {
+        if (!active) return;
+
+        const nextPlayback = workspace.playbackProgress ?? {};
+        setPlaybackMap(nextPlayback);
+        saveLocalPlaybackMap(nextPlayback);
+
+        const nextPlaylists = withDerivedPlaylistCounts(
+          workspace.playlists ?? [],
+          nextPlayback
+        );
+        setPlaylists(nextPlaylists);
+        saveLocalPlaylists(nextPlaylists);
+
+        const nextHistory = workspace.history ?? [];
+        setHistory(nextHistory);
+        saveLocalHistory(nextHistory);
+
+        if (savedRes.lectures?.length > 0) {
+          setCustomLectures((prev) => {
+            const byId = new Map<string, Lecture>();
+            [...savedRes.lectures, ...prev].forEach((lec) => {
+              if (lec?.id && !byId.has(lec.id)) byId.set(lec.id, lec);
+            });
+            return Array.from(byId.values());
+          });
+        }
+
+        setChaptersByLecture((prev) => {
+          const next = { ...prev };
+          Object.entries(workspace.completedChapters).forEach(
+            ([lecId, doneIds]) => {
+              const base = next[lecId];
+              if (!base) return;
+              next[lecId] = base.map((ch) => ({
+                ...ch,
+                completed: doneIds.includes(ch.id),
+              }));
+            }
+          );
+          return next;
+        });
+      })
+      .catch(() => {
+        // Keep localStorage defaults when server isn't reachable
+      })
+      .finally(() => {
+        if (active) setWorkspaceHydrated(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   // Automatically load/resolve video whenever ?v=<videoId> changes in URL
   useEffect(() => {
     if (!requestedVideoId) return;
-    const targetId = `yt-${requestedVideoId}`;
-    const existing = allLectures.find((lec) => lec.id === targetId);
+    if (lastSwitchedVideoIdRef.current === requestedVideoId) {
+      const existingSame = findLectureByVideoId(requestedVideoId);
+      if (existingSame && activeLectureId !== existingSame.id) {
+        setActiveLectureId(existingSame.id);
+      }
+      return;
+    }
 
+    const existing = findLectureByVideoId(requestedVideoId);
     if (existing) {
+      lastSwitchedVideoIdRef.current = requestedVideoId;
       setActiveLectureId(existing.id);
       setActiveChapterId(existing.chapters[0].id);
       setChaptersByLecture((prev) =>
@@ -146,6 +281,7 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
     resolveYoutubeLecture(requestedVideoId)
       .then(({ lecture }) => {
         if (cancelled) return;
+        lastSwitchedVideoIdRef.current = requestedVideoId;
         setCustomLectures((prev) => [
           lecture,
           ...prev.filter((item) => item.id !== lecture.id),
@@ -174,46 +310,82 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [requestedVideoId, allLectures]);
-
-  // Hydrate completed chapters & playlists from backend when available
-  useEffect(() => {
-    if (!userId) return;
-    let active = true;
-    fetchWorkspace(userId)
-      .then(({ workspace }) => {
-        if (!active) return;
-        if (workspace.playlists.length > 0) {
-          setPlaylists(workspace.playlists);
-        }
-        setChaptersByLecture((prev) => {
-          const next = { ...prev };
-          Object.entries(workspace.completedChapters).forEach(
-            ([lecId, doneIds]) => {
-              const base = next[lecId];
-              if (!base) return;
-              next[lecId] = base.map((ch) => ({
-                ...ch,
-                completed: doneIds.includes(ch.id),
-              }));
-            }
-          );
-          return next;
-        });
-      })
-      .catch(() => {
-        // Keep local mock defaults when server isn't running
-      });
-    return () => {
-      active = false;
-    };
-  }, [userId]);
+  }, [requestedVideoId, findLectureByVideoId, activeLectureId]);
 
   const activeLecture = useMemo(
     () =>
       allLectures.find((lec) => lec.id === activeLectureId) ?? allLectures[0],
     [activeLectureId, allLectures]
   );
+
+  const activeVideoId = useMemo(
+    () => getVideoIdFromLecture(activeLecture),
+    [activeLecture]
+  );
+
+  // Auto-save un-playlisted video to History (only AFTER initial hydration so we never duplicate a playlist video)
+  const lastRecordedHistoryRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!workspaceHydrated || resolvingVideo) return;
+    if (lastRecordedHistoryRef.current === activeVideoId) return;
+
+    // Wait if URL asks for a different video that hasn't finished resolving yet
+    if (requestedVideoId && requestedVideoId !== activeVideoId) return;
+
+    lastRecordedHistoryRef.current = activeVideoId;
+
+    if (isVideoInAnyPlaylist(playlists, activeVideoId)) {
+      return;
+    }
+
+    const entry = buildVideoEntry(activeLecture);
+    setHistory((prev) => {
+      const next = [entry, ...prev.filter((v) => v.videoId !== entry.videoId)].slice(
+        0,
+        100
+      );
+      saveLocalHistory(next);
+      return next;
+    });
+
+    if (userId) {
+      upsertRemoteHistory(userId, {
+        video: entry,
+        lecture: activeLecture,
+      })
+        .then(({ history: remoteHistory }) => {
+          if (Array.isArray(remoteHistory)) {
+            setHistory(remoteHistory);
+            saveLocalHistory(remoteHistory);
+          }
+        })
+        .catch(() => {
+          // Local history remains safely stored offline
+        });
+    }
+  }, [
+    workspaceHydrated,
+    resolvingVideo,
+    requestedVideoId,
+    activeVideoId,
+    activeLecture,
+    playlists,
+    userId,
+  ]);
+
+  // Compute initial start timestamp for YouTubeResumePlayer
+  const resumeStartSec = useMemo(() => {
+    if (explicitStartSec !== null) return explicitStartSec;
+    const saved = playbackMap[activeVideoId];
+    if (!saved) return 0;
+    // If user watched right up to the final 5 seconds, start fresh from 0
+    if (saved.durationSec > 0 && saved.currentTimeSec >= saved.durationSec - 5) {
+      return 0;
+    }
+    return saved.currentTimeSec;
+    // Intentional: recompute only when switching video or explicit ?t= param
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeVideoId, explicitStartSec, workspaceHydrated]);
 
   const activeChapters =
     chaptersByLecture[activeLecture.id] ?? activeLecture.chapters;
@@ -226,18 +398,67 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
     (completedCount / Math.max(activeChapters.length, 1)) * 100
   );
 
-  const selectedPlaylistIds = savedPlaylistMap[activeLecture.id] ?? [];
+  // Single source of truth derived straight from real playlists[].videos
+  const selectedPlaylistIds = useMemo(
+    () =>
+      playlists
+        .filter((pl) => pl.videos?.some((v) => v.videoId === activeVideoId))
+        .map((pl) => pl.id),
+    [playlists, activeVideoId]
+  );
+
+  // Active playlist queue for Sidebar "Up next" when ?pl=<playlistId> is present
+  const activePlaylist = useMemo(
+    () =>
+      requestedPlaylistId
+        ? playlists.find((pl) => pl.id === requestedPlaylistId) ?? null
+        : null,
+    [requestedPlaylistId, playlists]
+  );
+
+  const sidebarLectures = useMemo(() => {
+    const baseList = activePlaylist
+      ? activePlaylist.videos.map((entry) => {
+          const match = findLectureByVideoId(entry.videoId);
+          if (match) return match;
+          return buildLectureFromVideoId(entry.videoId, {
+            title: entry.title,
+            author: entry.course,
+          });
+        })
+      : allLectures;
+
+    return baseList.map((lec) => {
+      const vid = getVideoIdFromLecture(lec);
+      const savedProgress = playbackMap[vid];
+      return {
+        ...lec,
+        progressPercent: savedProgress
+          ? savedProgress.progressPercent
+          : lec.progressPercent,
+      };
+    });
+  }, [activePlaylist, allLectures, findLectureByVideoId, playbackMap]);
 
   const handleSelectLecture = (lectureId: string) => {
-    const nextLecture = allLectures.find((lec) => lec.id === lectureId);
+    const nextLecture =
+      sidebarLectures.find((lec) => lec.id === lectureId) ??
+      allLectures.find((lec) => lec.id === lectureId);
     if (!nextLecture) return;
-    setActiveLectureId(lectureId);
+
+    const vid = getVideoIdFromLecture(nextLecture);
+    lastSwitchedVideoIdRef.current = vid;
+    setActiveLectureId(nextLecture.id);
     setActiveChapterId(nextLecture.chapters[0].id);
-    if (lectureId.startsWith("yt-")) {
-      setSearchParams({ v: lectureId.replace(/^yt-/, "") }, { replace: true });
-    } else {
-      setSearchParams({}, { replace: true });
-    }
+    setChaptersByLecture((prev) =>
+      prev[nextLecture.id]
+        ? prev
+        : { ...prev, [nextLecture.id]: nextLecture.chapters }
+    );
+
+    const nextParams: Record<string, string> = { v: vid };
+    if (requestedPlaylistId) nextParams.pl = requestedPlaylistId;
+    setSearchParams(nextParams, { replace: true });
   };
 
   const handleToggleChapterComplete = (chapterId: string) => {
@@ -278,41 +499,234 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
   };
 
   const handleTogglePlaylist = (playlistId: string) => {
-    setSavedPlaylistMap((prev) => {
-      const current = prev[activeLecture.id] ?? [];
-      const exists = current.includes(playlistId);
-      return {
-        ...prev,
-        [activeLecture.id]: exists
-          ? current.filter((id) => id !== playlistId)
-          : [...current, playlistId],
-      };
+    const targetPlaylist = playlists.find((pl) => pl.id === playlistId);
+    if (!targetPlaylist) return;
+
+    const entry = buildVideoEntry(activeLecture);
+    const alreadyInPlaylist = selectedPlaylistIds.includes(playlistId);
+
+    if (alreadyInPlaylist) {
+      const nextPlaylists = withDerivedPlaylistCounts(
+        playlists.map((pl) =>
+          pl.id === playlistId
+            ? {
+                ...pl,
+                videos: pl.videos.filter((v) => v.videoId !== entry.videoId),
+                updatedAt: new Date().toISOString(),
+              }
+            : pl
+        ),
+        playbackMap
+      );
+      setPlaylists(nextPlaylists);
+      saveLocalPlaylists(nextPlaylists);
+
+      // If no longer in any playlist, keep safe in History
+      if (!isVideoInAnyPlaylist(nextPlaylists, entry.videoId)) {
+        setHistory((prev) => {
+          const nextHistory = [
+            entry,
+            ...prev.filter((v) => v.videoId !== entry.videoId),
+          ].slice(0, 100);
+          saveLocalHistory(nextHistory);
+          return nextHistory;
+        });
+      }
+
+      showToast(`Removed from "${targetPlaylist.title}"`);
+
+      if (userId) {
+        removeRemoteVideoFromPlaylist(userId, playlistId, entry.videoId)
+          .then(({ playlist: updated, history: remoteHistory }) => {
+            setPlaylists((prev) => {
+              const merged = withDerivedPlaylistCounts(
+                prev.map((pl) => (pl.id === updated.id ? updated : pl)),
+                playbackMap
+              );
+              saveLocalPlaylists(merged);
+              return merged;
+            });
+            if (Array.isArray(remoteHistory)) {
+              setHistory(remoteHistory);
+              saveLocalHistory(remoteHistory);
+            }
+          })
+          .catch((err) => {
+            showToast(
+              err instanceof Error
+                ? `Saved locally (${err.message})`
+                : "Saved locally — server sync failed"
+            );
+          });
+      }
+      return;
+    }
+
+    // Add real video instance to playlist & remove from un-playlisted History
+    const nextPlaylists = withDerivedPlaylistCounts(
+      playlists.map((pl) =>
+        pl.id === playlistId
+          ? {
+              ...pl,
+              videos: [
+                entry,
+                ...pl.videos.filter((v) => v.videoId !== entry.videoId),
+              ],
+              updatedAt: new Date().toISOString(),
+            }
+          : pl
+      ),
+      playbackMap
+    );
+    setPlaylists(nextPlaylists);
+    saveLocalPlaylists(nextPlaylists);
+
+    setHistory((prev) => {
+      const nextHistory = prev.filter((v) => v.videoId !== entry.videoId);
+      saveLocalHistory(nextHistory);
+      return nextHistory;
     });
+
+    showToast(`Added to "${targetPlaylist.title}"`);
+
+    if (userId) {
+      addRemoteVideoToPlaylist(userId, playlistId, {
+        video: entry,
+        lecture: activeLecture,
+      })
+        .then(({ playlist: updated, history: remoteHistory }) => {
+          setPlaylists((prev) => {
+            const merged = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === updated.id ? updated : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(merged);
+            return merged;
+          });
+          if (Array.isArray(remoteHistory)) {
+            setHistory(remoteHistory);
+            saveLocalHistory(remoteHistory);
+          }
+        })
+        .catch((err) => {
+          showToast(
+            err instanceof Error
+              ? `Saved locally (${err.message})`
+              : "Saved locally — server sync failed"
+          );
+        });
+    }
   };
 
   const handleCreatePlaylist = (title: string, subject: string) => {
-    const newPlaylist: PlaylistItem = {
-      id: `pl-${Date.now()}`,
+    const entry = buildVideoEntry(activeLecture);
+    const tempId = `pl-${Date.now()}`;
+    const optimistic: PlaylistItem = {
+      id: tempId,
       title,
       subject,
+      description: "",
+      videos: [entry],
+      lectureIds: [entry.lectureId],
       lectureCount: 1,
-      completedCount: 0,
+      completedCount: playbackMap[entry.videoId]?.completed ? 1 : 0,
+      updatedAt: new Date().toISOString(),
     };
-    setPlaylists((prev) => [newPlaylist, ...prev]);
-    setSavedPlaylistMap((prev) => ({
-      ...prev,
-      [activeLecture.id]: [...(prev[activeLecture.id] ?? []), newPlaylist.id],
-    }));
+
+    setPlaylists((prev) => {
+      const next = [optimistic, ...prev];
+      saveLocalPlaylists(next);
+      return next;
+    });
+
+    setHistory((prev) => {
+      const next = prev.filter((v) => v.videoId !== entry.videoId);
+      saveLocalHistory(next);
+      return next;
+    });
+
+    showToast(`Created "${title}" & saved video`);
+
     if (userId) {
       createRemotePlaylist(userId, {
         title,
         subject,
-        lectureId: activeLecture.id,
-      }).catch(() => {
-        // Keep local playlist offline
-      });
+        video: entry,
+        lecture: activeLecture,
+      })
+        .then(({ playlist: saved, history: remoteHistory }) => {
+          // Replace temp playlist with server-returned real ID
+          setPlaylists((prev) => {
+            const next = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === tempId ? saved : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(next);
+            return next;
+          });
+          if (Array.isArray(remoteHistory)) {
+            setHistory(remoteHistory);
+            saveLocalHistory(remoteHistory);
+          }
+        })
+        .catch(() => {
+          // Keep local playlist offline
+        });
     }
   };
+
+  const handleSavePlaybackProgress = useCallback(
+    (payload: {
+      currentTimeSec: number;
+      durationSec: number;
+      completed?: boolean;
+      keepalive?: boolean;
+    }) => {
+      const current = Math.max(0, Math.floor(payload.currentTimeSec));
+      const duration = Math.max(0, Math.floor(payload.durationSec));
+      const pct =
+        duration > 0 ? Math.min(100, Math.round((current / duration) * 100)) : 0;
+      const completed = Boolean(payload.completed) || pct >= 90;
+
+      const record: PlaybackProgress = {
+        lectureId: activeLecture.id,
+        videoId: activeVideoId,
+        currentTimeSec: current,
+        durationSec: duration,
+        progressPercent: completed ? Math.max(pct, 100) : pct,
+        completed,
+        lastWatchedAt: new Date().toISOString(),
+      };
+
+      setPlaybackMap((prev) => {
+        const next = { ...prev, [activeVideoId]: record };
+        saveLocalPlaybackMap(next);
+        setPlaylists((cur) => {
+          const synced = withDerivedPlaylistCounts(cur, next);
+          saveLocalPlaylists(synced);
+          return synced;
+        });
+        return next;
+      });
+
+      if (userId) {
+        saveRemotePlaybackProgress(
+          userId,
+          activeVideoId,
+          {
+            lectureId: activeLecture.id,
+            currentTimeSec: current,
+            durationSec: duration,
+            completed,
+          },
+          { keepalive: payload.keepalive }
+        ).catch(() => {
+          // Saved safely in localStorage offline
+        });
+      }
+    },
+    [activeLecture.id, activeVideoId, userId]
+  );
 
   const handlePersistNote = (content: string) => {
     if (!userId) return;
@@ -320,6 +734,9 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
       // Notes remain safely persisted in localStorage offline
     });
   };
+
+  // Unused history linter guard: history is kept synced locally & remotely for Profile tab
+  void history;
 
   return (
     <div className="flex flex-col gap-5">
@@ -388,18 +805,13 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
       >
         {/* Video Player Column */}
         <div className="flex min-w-0 flex-col gap-4">
-          <div className="overflow-hidden rounded-3xl border border-border bg-ink shadow-card">
-            <div className="relative aspect-[16/9] w-full">
-              <iframe
-                key={activeLecture.id}
-                src={activeLecture.youtubeUrl}
-                title={activeLecture.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="h-full w-full border-0"
-              />
-            </div>
-          </div>
+          <YouTubeResumePlayer
+            key={`${activeVideoId}-${explicitStartSec ?? "auto"}`}
+            videoId={activeVideoId}
+            title={activeLecture.title}
+            initialStartSec={resumeStartSec}
+            onSaveProgress={handleSavePlaybackProgress}
+          />
 
           {/* Segmented Chapter Mastery Progress Bar */}
           <div className="surface-card flex flex-col gap-2.5 px-5 py-3.5">
@@ -436,10 +848,11 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
 
           {splitLayout && (
             <ClassroomSidebar
-              lectures={allLectures}
+              lectures={sidebarLectures}
               activeLecture={activeLecture}
               chapters={activeChapters}
               activeChapterId={activeChapter.id}
+              activePlaylistTitle={activePlaylist?.title}
               onSelectChapter={setActiveChapterId}
               onToggleChapterComplete={handleToggleChapterComplete}
               onSelectLecture={handleSelectLecture}
@@ -450,10 +863,11 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
         {/* Right Column: Sidebar (default) OR Docked Tools (splitLayout) */}
         {!splitLayout ? (
           <ClassroomSidebar
-            lectures={allLectures}
+            lectures={sidebarLectures}
             activeLecture={activeLecture}
             chapters={activeChapters}
             activeChapterId={activeChapter.id}
+            activePlaylistTitle={activePlaylist?.title}
             onSelectChapter={setActiveChapterId}
             onToggleChapterComplete={handleToggleChapterComplete}
             onSelectLecture={handleSelectLecture}
@@ -582,6 +996,21 @@ export function ClassroomPage({ userId }: ClassroomPageProps) {
         onCreatePlaylist={handleCreatePlaylist}
         onClose={() => setPlaylistModalOpen(false)}
       />
+
+      {/* Lightweight Confirmation Toast */}
+      <AnimatePresence>
+        {toastMsg && (
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
+            className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-ink px-4 py-2 text-xs font-semibold text-card shadow-card-hover"
+          >
+            <Check className="h-3.5 w-3.5 text-mint" />
+            <span>{toastMsg}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

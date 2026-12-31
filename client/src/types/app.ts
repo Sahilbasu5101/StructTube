@@ -43,6 +43,7 @@ export interface Lecture {
 // ---------- Profile Page Types ----------
 
 export type ProfileMenuKey =
+  | "history"
   | "playlists"
   | "subjects"
   | "study-stats"
@@ -71,12 +72,36 @@ export interface HeatmapDay {
   count: number;          // 0 = inactive, 1-4+ = intensity level
 }
 
+export interface VideoEntry {
+  lectureId: string;
+  videoId: string;
+  title: string;
+  course: string;
+  thumbnailUrl: string;
+  durationLabel: string;
+  addedAt: string;
+}
+
+export interface PlaybackProgress {
+  lectureId: string;
+  videoId: string;
+  currentTimeSec: number;
+  durationSec: number;
+  progressPercent: number;
+  completed: boolean;
+  lastWatchedAt: string;
+}
+
 export interface PlaylistItem {
   id: string;
   title: string;
   subject: string;
+  description?: string;
+  videos: VideoEntry[];
+  lectureIds?: string[];
   lectureCount: number;
   completedCount: number;
+  updatedAt?: string;
 }
 
 export interface SavedNote {

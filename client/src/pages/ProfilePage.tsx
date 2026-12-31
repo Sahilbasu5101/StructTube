@@ -9,20 +9,38 @@ import {
   MOCK_HEATMAP,
   MOCK_LECTURE_PROGRESS,
   MOCK_NOTIFICATIONS,
-  MOCK_PLAYLISTS,
   MOCK_USER_PROFILE,
 } from "../data/mockAppData";
 import {
+  isVideoInAnyPlaylist,
+  loadLocalHistory,
+  loadLocalPlaybackMap,
+  loadLocalPlaylists,
+  saveLocalHistory,
+  saveLocalPlaybackMap,
+  saveLocalPlaylists,
+  withDerivedPlaylistCounts,
+} from "../lib/libraryStore";
+import {
+  addRemoteVideoToPlaylist,
+  clearRemoteHistory,
+  createRemotePlaylist,
+  deleteRemoteHistoryItem,
+  deleteRemotePlaylist,
   fetchWorkspace,
   markRemoteNotificationsRead,
   patchRemoteProfile,
+  removeRemoteVideoFromPlaylist,
+  updateRemotePlaylist,
 } from "../lib/workspaceApi";
 import { cn } from "../lib/utils";
 import type {
   BadgeItem,
   NotificationItem,
+  PlaybackProgress,
   PlaylistItem,
   UserProfile,
+  VideoEntry,
 } from "../types/app";
 
 const PROFILE_STORAGE_KEY = "structtube_user_profile";
@@ -31,7 +49,10 @@ function loadProfile(): UserProfile {
   try {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
     if (raw) {
-      return { ...MOCK_USER_PROFILE, ...(JSON.parse(raw) as Partial<UserProfile>) };
+      return {
+        ...MOCK_USER_PROFILE,
+        ...(JSON.parse(raw) as Partial<UserProfile>),
+      };
     }
   } catch {
     // Fallback to mock defaults
@@ -63,7 +84,15 @@ interface ProfilePageProps {
 
 export function ProfilePage({ userId }: ProfilePageProps) {
   const [profile, setProfile] = useState<UserProfile>(loadProfile);
-  const [playlists, setPlaylists] = useState<PlaylistItem[]>(MOCK_PLAYLISTS);
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>(() =>
+    loadLocalPlaylists()
+  );
+  const [history, setHistory] = useState<VideoEntry[]>(() =>
+    loadLocalHistory()
+  );
+  const [playbackMap, setPlaybackMap] = useState<
+    Record<string, PlaybackProgress>
+  >(() => loadLocalPlaybackMap());
   const [notifications, setNotifications] =
     useState<NotificationItem[]>(MOCK_NOTIFICATIONS);
   const [editOpen, setEditOpen] = useState(false);
@@ -81,15 +110,28 @@ export function ProfilePage({ userId }: ProfilePageProps) {
           bio: workspace.profile.bio || prev.bio,
           quote: workspace.profile.quote || prev.quote,
         }));
-        if (workspace.playlists.length > 0) {
-          setPlaylists(workspace.playlists);
-        }
+
+        const nextPlayback = workspace.playbackProgress ?? {};
+        setPlaybackMap(nextPlayback);
+        saveLocalPlaybackMap(nextPlayback);
+
+        const nextPlaylists = withDerivedPlaylistCounts(
+          workspace.playlists ?? [],
+          nextPlayback
+        );
+        setPlaylists(nextPlaylists);
+        saveLocalPlaylists(nextPlaylists);
+
+        const nextHistory = workspace.history ?? [];
+        setHistory(nextHistory);
+        saveLocalHistory(nextHistory);
+
         if (workspace.notifications.length > 0) {
           setNotifications(workspace.notifications);
         }
       })
       .catch(() => {
-        // Keep localStorage/mock data offline
+        // Keep localStorage defaults offline
       });
     return () => {
       active = false;
@@ -136,6 +178,292 @@ export function ProfilePage({ userId }: ProfilePageProps) {
       markRemoteNotificationsRead(userId).catch(() => {
         // Optimistic update stays intact offline
       });
+    }
+  };
+
+  // ---------- Playlist CRUD Handlers ----------
+
+  const handleCreatePlaylist = (payload: {
+    title: string;
+    subject: string;
+    description: string;
+  }) => {
+    const tempId = `pl-${Date.now()}`;
+    const optimistic: PlaylistItem = {
+      id: tempId,
+      title: payload.title,
+      subject: payload.subject,
+      description: payload.description,
+      videos: [],
+      lectureIds: [],
+      lectureCount: 0,
+      completedCount: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    setPlaylists((prev) => {
+      const next = [optimistic, ...prev];
+      saveLocalPlaylists(next);
+      return next;
+    });
+
+    if (userId) {
+      createRemotePlaylist(userId, payload)
+        .then(({ playlist: saved }) => {
+          setPlaylists((prev) => {
+            const next = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === tempId ? saved : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // Offline copy stays intact
+        });
+    }
+  };
+
+  const handleUpdatePlaylist = (
+    playlistId: string,
+    payload: { title?: string; subject?: string; description?: string }
+  ) => {
+    setPlaylists((prev) => {
+      const next = prev.map((pl) =>
+        pl.id === playlistId
+          ? {
+              ...pl,
+              ...(payload.title !== undefined ? { title: payload.title } : {}),
+              ...(payload.subject !== undefined
+                ? { subject: payload.subject }
+                : {}),
+              ...(payload.description !== undefined
+                ? { description: payload.description }
+                : {}),
+              updatedAt: new Date().toISOString(),
+            }
+          : pl
+      );
+      saveLocalPlaylists(next);
+      return next;
+    });
+
+    if (userId) {
+      updateRemotePlaylist(userId, playlistId, payload)
+        .then(({ playlist: updated }) => {
+          setPlaylists((prev) => {
+            const next = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === updated.id ? updated : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // Offline edit stays intact
+        });
+    }
+  };
+
+  const handleDeletePlaylist = (playlistId: string) => {
+    setPlaylists((prev) => {
+      const next = prev.filter((pl) => pl.id !== playlistId);
+      saveLocalPlaylists(next);
+      return next;
+    });
+
+    if (userId) {
+      deleteRemotePlaylist(userId, playlistId)
+        .then(({ playlists: remotePlaylists }) => {
+          const next = withDerivedPlaylistCounts(remotePlaylists, playbackMap);
+          setPlaylists(next);
+          saveLocalPlaylists(next);
+        })
+        .catch(() => {
+          // Offline delete stays intact
+        });
+    }
+  };
+
+  const handleRemovePlaylistVideo = (playlistId: string, videoId: string) => {
+    const sourcePlaylist = playlists.find((pl) => pl.id === playlistId);
+    const removedEntry = sourcePlaylist?.videos.find(
+      (v) => v.videoId === videoId
+    );
+
+    const nextPlaylists = withDerivedPlaylistCounts(
+      playlists.map((pl) =>
+        pl.id === playlistId
+          ? {
+              ...pl,
+              videos: pl.videos.filter((v) => v.videoId !== videoId),
+              updatedAt: new Date().toISOString(),
+            }
+          : pl
+      ),
+      playbackMap
+    );
+    setPlaylists(nextPlaylists);
+    saveLocalPlaylists(nextPlaylists);
+
+    if (removedEntry && !isVideoInAnyPlaylist(nextPlaylists, videoId)) {
+      setHistory((prev) => {
+        const nextHistory = [
+          { ...removedEntry, addedAt: new Date().toISOString() },
+          ...prev.filter((v) => v.videoId !== videoId),
+        ].slice(0, 100);
+        saveLocalHistory(nextHistory);
+        return nextHistory;
+      });
+    }
+
+    if (userId) {
+      removeRemoteVideoFromPlaylist(userId, playlistId, videoId)
+        .then(({ playlist: updated, history: remoteHistory }) => {
+          setPlaylists((prev) => {
+            const merged = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === updated.id ? updated : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(merged);
+            return merged;
+          });
+          if (Array.isArray(remoteHistory)) {
+            setHistory(remoteHistory);
+            saveLocalHistory(remoteHistory);
+          }
+        })
+        .catch(() => {
+          // Offline state stays intact
+        });
+    }
+  };
+
+  // ---------- History Handlers ----------
+
+  const handleDeleteHistoryItem = (videoId: string) => {
+    setHistory((prev) => {
+      const next = prev.filter((v) => v.videoId !== videoId);
+      saveLocalHistory(next);
+      return next;
+    });
+    if (userId) {
+      deleteRemoteHistoryItem(userId, videoId).catch(() => {
+        // Offline delete stays intact
+      });
+    }
+  };
+
+  const handleClearHistory = () => {
+    setHistory([]);
+    saveLocalHistory([]);
+    if (userId) {
+      clearRemoteHistory(userId).catch(() => {
+        // Offline clear stays intact
+      });
+    }
+  };
+
+  const handleAddHistoryVideoToPlaylist = (
+    playlistId: string,
+    video: VideoEntry
+  ) => {
+    const nextPlaylists = withDerivedPlaylistCounts(
+      playlists.map((pl) =>
+        pl.id === playlistId
+          ? {
+              ...pl,
+              videos: [
+                { ...video, addedAt: new Date().toISOString() },
+                ...pl.videos.filter((v) => v.videoId !== video.videoId),
+              ],
+              updatedAt: new Date().toISOString(),
+            }
+          : pl
+      ),
+      playbackMap
+    );
+    setPlaylists(nextPlaylists);
+    saveLocalPlaylists(nextPlaylists);
+
+    setHistory((prev) => {
+      const next = prev.filter((v) => v.videoId !== video.videoId);
+      saveLocalHistory(next);
+      return next;
+    });
+
+    if (userId) {
+      addRemoteVideoToPlaylist(userId, playlistId, { video })
+        .then(({ playlist: updated, history: remoteHistory }) => {
+          setPlaylists((prev) => {
+            const merged = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === updated.id ? updated : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(merged);
+            return merged;
+          });
+          if (Array.isArray(remoteHistory)) {
+            setHistory(remoteHistory);
+            saveLocalHistory(remoteHistory);
+          }
+        })
+        .catch(() => {
+          // Offline move stays intact
+        });
+    }
+  };
+
+  const handleCreatePlaylistWithHistoryVideo = (
+    title: string,
+    subject: string,
+    video: VideoEntry
+  ) => {
+    const tempId = `pl-${Date.now()}`;
+    const optimistic: PlaylistItem = {
+      id: tempId,
+      title,
+      subject,
+      description: "",
+      videos: [{ ...video, addedAt: new Date().toISOString() }],
+      lectureIds: [video.lectureId],
+      lectureCount: 1,
+      completedCount: playbackMap[video.videoId]?.completed ? 1 : 0,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setPlaylists((prev) => {
+      const next = [optimistic, ...prev];
+      saveLocalPlaylists(next);
+      return next;
+    });
+
+    setHistory((prev) => {
+      const next = prev.filter((v) => v.videoId !== video.videoId);
+      saveLocalHistory(next);
+      return next;
+    });
+
+    if (userId) {
+      createRemotePlaylist(userId, { title, subject, video })
+        .then(({ playlist: saved, history: remoteHistory }) => {
+          setPlaylists((prev) => {
+            const next = withDerivedPlaylistCounts(
+              prev.map((pl) => (pl.id === tempId ? saved : pl)),
+              playbackMap
+            );
+            saveLocalPlaylists(next);
+            return next;
+          });
+          if (Array.isArray(remoteHistory)) {
+            setHistory(remoteHistory);
+            saveLocalHistory(remoteHistory);
+          }
+        })
+        .catch(() => {
+          // Offline state stays intact
+        });
     }
   };
 
@@ -190,8 +518,8 @@ export function ProfilePage({ userId }: ProfilePageProps) {
             </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-lavender-deep px-3 py-1 text-xs font-semibold text-sky-deep">
               <Award className="h-3.5 w-3.5" />
-              {MOCK_BADGES.filter((b) => b.unlocked).length}/{MOCK_BADGES.length}{" "}
-              unlocked
+              {MOCK_BADGES.filter((b) => b.unlocked).length}/
+              {MOCK_BADGES.length} unlocked
             </span>
           </div>
 
@@ -275,12 +603,22 @@ export function ProfilePage({ userId }: ProfilePageProps) {
         />
       </div>
 
-      {/* Bottom Row: Collapsible Master-Detail Library Panel */}
+      {/* Bottom Row: Dynamic-Height Library Panel (History + Playlists) */}
       <ProfileDetailsPanel
         totalHours={profile.totalHours}
         playlists={playlists}
+        history={history}
+        playbackMap={playbackMap}
         notifications={notifications}
         onMarkAllRead={handleMarkAllRead}
+        onCreatePlaylist={handleCreatePlaylist}
+        onUpdatePlaylist={handleUpdatePlaylist}
+        onDeletePlaylist={handleDeletePlaylist}
+        onRemovePlaylistVideo={handleRemovePlaylistVideo}
+        onDeleteHistoryItem={handleDeleteHistoryItem}
+        onClearHistory={handleClearHistory}
+        onAddHistoryVideoToPlaylist={handleAddHistoryVideoToPlaylist}
+        onCreatePlaylistWithHistoryVideo={handleCreatePlaylistWithHistoryVideo}
       />
 
       {/* Edit Profile Modal */}

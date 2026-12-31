@@ -11,6 +11,7 @@ interface ClassroomSidebarProps {
   activeLecture: Lecture;
   chapters: ChapterItem[];
   activeChapterId: string;
+  activePlaylistTitle?: string;
   onSelectChapter: (chapterId: string) => void;
   onToggleChapterComplete: (chapterId: string) => void;
   onSelectLecture: (lectureId: string) => void;
@@ -21,6 +22,7 @@ export function ClassroomSidebar({
   activeLecture,
   chapters,
   activeChapterId,
+  activePlaylistTitle,
   onSelectChapter,
   onToggleChapterComplete,
   onSelectLecture,
@@ -83,6 +85,14 @@ export function ClassroomSidebar({
             : `${lectures.length} videos`}
         </span>
       </div>
+
+      {/* Active Playlist Context Pill */}
+      {mode === "queue" && activePlaylistTitle && (
+        <div className="mb-2.5 flex items-center gap-1.5 rounded-xl bg-lavender px-3 py-1.5 text-[11px] font-semibold text-sky-deep">
+          <ListVideo className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Playlist: {activePlaylistTitle}</span>
+        </div>
+      )}
 
       {/* Scrollable Stack */}
       <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto pr-1">

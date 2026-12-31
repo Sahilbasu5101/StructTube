@@ -80,41 +80,50 @@ export function AddToPlaylistModal({
 
             {/* Existing Playlists */}
             <div className="mt-4 flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
-              {playlists.map((pl) => {
-                const isSelected = selectedPlaylistIds.includes(pl.id);
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => onTogglePlaylist(pl.id)}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition-colors",
-                      isSelected
-                        ? "border-primary/60 bg-lavender-deep"
-                        : "border-border bg-muted/60 hover:bg-muted"
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-foreground">
-                        {pl.title}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {pl.subject} · {pl.lectureCount} lectures
-                      </p>
-                    </div>
-                    <span
+              {playlists.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border bg-muted/40 px-4 py-5 text-center text-xs text-muted-foreground">
+                  No playlists yet. Create your first playlist below to save
+                  this video.
+                </div>
+              ) : (
+                playlists.map((pl) => {
+                  const isSelected = selectedPlaylistIds.includes(pl.id);
+                  const count = pl.videos?.length ?? pl.lectureCount;
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => onTogglePlaylist(pl.id)}
                       className={cn(
-                        "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border",
+                        "flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition-colors",
                         isSelected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-card text-transparent"
+                          ? "border-primary/60 bg-lavender-deep"
+                          : "border-border bg-muted/60 hover:bg-muted"
                       )}
                     >
-                      <Check className="h-3.5 w-3.5" />
-                    </span>
-                  </button>
-                );
-              })}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {pl.title}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {pl.subject} · {count}{" "}
+                          {count === 1 ? "video" : "videos"}
+                        </p>
+                      </div>
+                      <span
+                        className={cn(
+                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border",
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-card text-transparent"
+                        )}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
 
             {/* Create New Playlist */}

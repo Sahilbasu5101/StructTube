@@ -12,6 +12,9 @@ dist/
 server/.env
 client/.env
 *.local
+client/package-lock.json
+server/package-lock.json
+interviewerAsking.md
 
 # Logs
 *.log

@@ -10,7 +10,7 @@ export function createApp() {
   const app = express();
 
   const allowedOrigins = (
-    process.env.CLIENT_ORIGIN || "http://localhost:5173"
+    process.env.CLIENT_ORIGIN || "http://localhost:3001"
   )
     .split(",")
     .map((origin) => origin.trim());

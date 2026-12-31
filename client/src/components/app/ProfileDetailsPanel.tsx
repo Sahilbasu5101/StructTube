@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  ArrowRight,
   Bell,
   BookOpen,
   CheckCheck,
@@ -10,9 +9,12 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  History,
   Layers,
   ListVideo,
 } from "lucide-react";
+import { HistoryPanel } from "./HistoryPanel";
+import { PlaylistLibraryPanel } from "./PlaylistLibraryPanel";
 import {
   MOCK_NOTIFICATIONS,
   MOCK_PLAYLISTS,
@@ -23,8 +25,10 @@ import {
 import { cn } from "../../lib/utils";
 import type {
   NotificationItem,
+  PlaybackProgress,
   PlaylistItem,
   ProfileMenuKey,
+  VideoEntry,
 } from "../../types/app";
 
 const MENU_ITEMS: {
@@ -32,6 +36,7 @@ const MENU_ITEMS: {
   label: string;
   icon: typeof ListVideo;
 }[] = [
+  { id: "history", label: "History", icon: History },
   { id: "playlists", label: "Playlists", icon: ListVideo },
   { id: "subjects", label: "Subjects / Topics", icon: Layers },
   { id: "study-stats", label: "Study Stats", icon: Clock },
@@ -42,15 +47,46 @@ const MENU_ITEMS: {
 interface ProfileDetailsPanelProps {
   totalHours: number;
   playlists?: PlaylistItem[];
+  history?: VideoEntry[];
+  playbackMap?: Record<string, PlaybackProgress>;
   notifications?: NotificationItem[];
   onMarkAllRead?: () => void;
+  onCreatePlaylist?: (payload: {
+    title: string;
+    subject: string;
+    description: string;
+  }) => void;
+  onUpdatePlaylist?: (
+    playlistId: string,
+    payload: { title?: string; subject?: string; description?: string }
+  ) => void;
+  onDeletePlaylist?: (playlistId: string) => void;
+  onRemovePlaylistVideo?: (playlistId: string, videoId: string) => void;
+  onDeleteHistoryItem?: (videoId: string) => void;
+  onClearHistory?: () => void;
+  onAddHistoryVideoToPlaylist?: (playlistId: string, video: VideoEntry) => void;
+  onCreatePlaylistWithHistoryVideo?: (
+    title: string,
+    subject: string,
+    video: VideoEntry
+  ) => void;
 }
 
 export function ProfileDetailsPanel({
   totalHours,
   playlists = MOCK_PLAYLISTS,
+  history = [],
+  playbackMap = {},
   notifications: remoteNotifications,
   onMarkAllRead,
+  onCreatePlaylist,
+  onUpdatePlaylist,
+  onDeletePlaylist,
+  onRemovePlaylistVideo,
+  onDeleteHistoryItem,
+  onClearHistory,
+  onAddHistoryVideoToPlaylist,
+  onCreatePlaylistWithHistoryVideo,
 }: ProfileDetailsPanelProps) {
   const [activeKey, setActiveKey] = useState<ProfileMenuKey>("playlists");
   const [collapsed, setCollapsed] = useState(false);
@@ -73,14 +109,14 @@ export function ProfileDetailsPanel({
   return (
     <section
       className={cn(
-        "grid grid-cols-1 gap-5",
+        "grid grid-cols-1 items-start gap-5",
         collapsed
           ? "lg:grid-cols-[76px_minmax(0,1fr)]"
           : "lg:grid-cols-[250px_minmax(0,1fr)]"
       )}
     >
-      {/* Left Collapsible Menu (matches wireframe '>' arrow) */}
-      <aside className="surface-card flex flex-col gap-2 p-3">
+      {/* Left Collapsible Menu — stays compact & sticky on desktop */}
+      <aside className="surface-card flex flex-col gap-2 p-3 lg:sticky lg:top-24">
         <div className="hidden items-center justify-between px-2 py-1 lg:flex">
           {!collapsed && (
             <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -134,23 +170,60 @@ export function ProfileDetailsPanel({
                 {!collapsed && (
                   <span className="whitespace-nowrap">{item.label}</span>
                 )}
-                {!collapsed && item.id === "notifications" && unreadCount > 0 && (
-                  <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-peach-deep px-1.5 text-[10px] font-semibold text-card">
-                    {unreadCount}
+                {!collapsed && item.id === "history" && history.length > 0 && (
+                  <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-sky px-1.5 text-[10px] font-semibold text-sky-deep">
+                    {history.length}
                   </span>
                 )}
-                {collapsed && item.id === "notifications" && unreadCount > 0 && (
-                  <span className="absolute top-2 right-2 hidden h-2 w-2 rounded-full bg-peach-deep lg:block" />
-                )}
+                {!collapsed &&
+                  item.id === "notifications" &&
+                  unreadCount > 0 && (
+                    <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-peach-deep px-1.5 text-[10px] font-semibold text-card">
+                      {unreadCount}
+                    </span>
+                  )}
+                {collapsed &&
+                  item.id === "notifications" &&
+                  unreadCount > 0 && (
+                    <span className="absolute top-2 right-2 hidden h-2 w-2 rounded-full bg-peach-deep lg:block" />
+                  )}
               </button>
             );
           })}
         </nav>
       </aside>
 
-      {/* Right Dynamic Content Panel */}
-      <div className="surface-card min-h-[290px] p-5 sm:p-6">
+      {/* Right Dynamic Content Panel — auto-sizes vertically to fit items */}
+      <motion.div
+        layout={!shouldReduceMotion}
+        transition={{ duration: 0.2, ease: "easeOut" }}
+        className="surface-card h-fit p-5 sm:p-6"
+      >
         <AnimatePresence mode="wait">
+          {activeKey === "history" && (
+            <motion.div
+              key="history"
+              initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+            >
+              <HistoryPanel
+                history={history}
+                playlists={playlists}
+                playbackMap={playbackMap}
+                onDeleteItem={(videoId) => onDeleteHistoryItem?.(videoId)}
+                onClearHistory={() => onClearHistory?.()}
+                onAddVideoToPlaylist={(playlistId, video) =>
+                  onAddHistoryVideoToPlaylist?.(playlistId, video)
+                }
+                onCreatePlaylistWithVideo={(title, subject, video) =>
+                  onCreatePlaylistWithHistoryVideo?.(title, subject, video)
+                }
+              />
+            </motion.div>
+          )}
+
           {activeKey === "playlists" && (
             <motion.div
               key="playlists"
@@ -158,62 +231,19 @@ export function ProfileDetailsPanel({
               animate={{ opacity: 1, y: 0 }}
               exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="flex flex-col gap-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-xl font-semibold text-foreground">
-                    Your Playlists
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Structured learning paths saved for revision
-                  </p>
-                </div>
-                <Link
-                  to="/app/classroom"
-                  className="inline-flex items-center gap-1 rounded-full bg-lavender-deep px-3 py-1.5 text-xs font-semibold text-sky-deep hover:bg-primary/30"
-                >
-                  Open Classroom
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                {playlists.map((pl) => {
-                  const pct = Math.round(
-                    (pl.completedCount / Math.max(pl.lectureCount, 1)) * 100
-                  );
-                  return (
-                    <div
-                      key={pl.id}
-                      className="flex flex-col gap-3 rounded-2xl border border-border bg-muted/60 p-4"
-                    >
-                      <span className="w-fit rounded-full bg-sky px-2.5 py-0.5 text-[11px] font-semibold text-sky-deep">
-                        {pl.subject}
-                      </span>
-                      <div>
-                        <h4 className="text-sm font-semibold text-foreground">
-                          {pl.title}
-                        </h4>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {pl.completedCount} / {pl.lectureCount} lectures done
-                        </p>
-                      </div>
-                      <div className="mt-auto flex items-center gap-2">
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-lavender-deep">
-                          <div
-                            className="h-full rounded-full bg-primary"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <span className="text-[11px] font-semibold text-foreground">
-                          {pct}%
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <PlaylistLibraryPanel
+                playlists={playlists}
+                playbackMap={playbackMap}
+                onCreatePlaylist={(payload) => onCreatePlaylist?.(payload)}
+                onUpdatePlaylist={(playlistId, payload) =>
+                  onUpdatePlaylist?.(playlistId, payload)
+                }
+                onDeletePlaylist={(playlistId) => onDeletePlaylist?.(playlistId)}
+                onRemoveVideo={(playlistId, videoId) =>
+                  onRemovePlaylistVideo?.(playlistId, videoId)
+                }
+              />
             </motion.div>
           )}
 
@@ -236,7 +266,9 @@ export function ProfileDetailsPanel({
               </div>
               <div className="flex flex-col gap-3">
                 {MOCK_SUBJECTS.map((subj) => {
-                  const pct = Math.round((subj.hours / Math.max(totalHours, 1)) * 100);
+                  const pct = Math.round(
+                    (subj.hours / Math.max(totalHours, 1)) * 100
+                  );
                   return (
                     <div
                       key={subj.name}
@@ -302,7 +334,10 @@ export function ProfileDetailsPanel({
                         bar.hours >= 2.8 ? "bg-sky-deep" : "bg-primary/80"
                       )}
                       style={{
-                        height: `${Math.max((bar.hours / maxWeeklyHours) * 100, 12)}%`,
+                        height: `${Math.max(
+                          (bar.hours / maxWeeklyHours) * 100,
+                          12
+                        )}%`,
                       }}
                     />
                     <span className="text-xs font-medium text-foreground">
@@ -418,7 +453,7 @@ export function ProfileDetailsPanel({
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
+      </motion.div>
     </section>
   );
 }

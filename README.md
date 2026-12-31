@@ -74,4 +74,4 @@ yt-prop/
    npm run dev:client
    ```
 
-5. Open `http://localhost:5173`.
+5. Open `http://localhost:3001`.
